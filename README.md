@@ -5,10 +5,10 @@ A guitar and bass tuner for Android that knows about more than standard tuning. 
 There's no account and no ads, and the app doesn't have the internet permission. Microphone audio is only used to measure pitch while the app is open. It's never saved or sent anywhere.
 
 <p>
-  <img src="docs/screenshots/dropd-dark.png" width="216" alt="A low E string being tuned down to D for Drop D, 201 cents sharp">
-  <img src="docs/screenshots/intune-light.png" width="216" alt="The same string in tune, shown in green with a check mark, in the light theme">
-  <img src="docs/screenshots/tunings-dark.png" width="216" alt="Choosing a tuning from a list">
-  <img src="docs/screenshots/bass-light.png" width="216" alt="A 4-string bass in Drop D with the lowest string selected">
+  <img src="docs/screenshots/dropd-dark.png" width="180" alt="A low E string being tuned down to D for Drop D, 201 cents sharp">
+  <img src="docs/screenshots/intune-light.png" width="180" alt="The same string in tune, shown in green with a check mark, in the light theme">
+  <img src="docs/screenshots/tunings-dark.png" width="180" alt="Choosing a tuning from a list">
+  <img src="docs/screenshots/bass-light.png" width="180" alt="A 4-string bass in Drop D with the lowest string selected">
 </p>
 
 ## What it does
