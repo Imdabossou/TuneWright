@@ -6,6 +6,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /** What the tuner should compare against. [lockedString] is null in Auto, where the nearest string is used. */
 data class TunerTarget(val tuning: Tuning, val lockedString: Int?, val a4: Double)
@@ -38,6 +39,7 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
     private var noiseFloor = FLOOR_START
     private val history = ArrayDeque<Double>() // Recent pitches as log2(hz).
     private var pendingJump: Double? = null
+    private var missedFrames = 0
     private var smoothed = Double.NaN
     private var currentString: Int? = null
     private var msSinceSound = Double.MAX_VALUE
@@ -52,7 +54,10 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
         val old = target
         target = new
         if (old == new) return
-        if (old == null || old.tuning != new.tuning || old.a4 != new.a4) tuned.clear()
+        if (old == null || old.tuning != new.tuning || old.a4 != new.a4) {
+            tuned.clear()
+            last = last.copy(tuned = emptySet())
+        }
         if (old?.lockedString != new.lockedString || old?.tuning != new.tuning) {
             currentString = null
             inTune = false
@@ -82,12 +87,17 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
         val t = target ?: return last
         val rms = detector.analyse(window)
         val candidate = if (isLoudEnough(rms)) choosePitch(t)?.let(detector::refine) else null
+        if (candidate != null) missedFrames = 0
         if (candidate != null && accept(candidate)) {
             msSinceSound = 0.0
             updateReading(t)
         } else {
             msSinceSound = if (msSinceSound == Double.MAX_VALUE) msSinceSound else msSinceSound + hopMs
-            if (candidate == null) history.clear()
+            if (candidate == null) {
+                history.clear()
+                // Two stray sounds far apart shouldn't add up to a note.
+                if (++missedFrames > PENDING_FRAMES) pendingJump = null
+            }
             if (msSinceSound >= HOLD_MS) {
                 currentString = null
                 inTune = false
@@ -115,9 +125,10 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
         val needed = if (history.isEmpty()) CLARITY_START else CLARITY_KEEP
         if (locked != null) {
             val expected = Notes.hz(t.tuning.notes[locked], t.a4)
-            // With a string chosen, we only look around that string, so strong overtones can't fool it.
+            // With a string chosen, we look around that string first, so strong overtones can't fool it.
             val near = detector.pitchNear(expected / LOCK_SPAN, expected * LOCK_SPAN)
-            return (near ?: general)?.takeIf { it.clarity >= needed }
+            val pick = if (near != null && general != null && isHigherNote(general, near)) general else near ?: general
+            return pick?.takeIf { it.clarity >= needed }
         }
         if (general == null || general.clarity < needed) return null
         return settleOctave(general, t)
@@ -126,7 +137,8 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
     /**
      * A phone mic can hear a low string's second or third harmonic much better than the string
      * itself. If what we heard isn't near any string but a fraction of it is, that string is the
-     * better explanation, provided the signal really does repeat at that longer period.
+     * better explanation, provided the sound also has harmonics that only the lower string makes.
+     * Without them it's a higher string that needs a lot of tuning, such as a high E still at D.
      */
     private fun settleOctave(heard: PitchDetector.Candidate, t: TunerTarget): PitchDetector.Candidate {
         val hzList = t.tuning.notes.map { Notes.hz(it, t.a4) }
@@ -136,9 +148,22 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
             val low = heard.hz / divisor
             if (hzList.none { abs(Notes.cents(low, it)) <= HARMONIC_MATCH_CENTS }) continue
             val down = detector.pitchNear(low * 0.97, low * 1.03) ?: continue
-            if (down.clarity >= heard.clarity * 0.9) return down
+            if (down.clarity >= heard.clarity * 0.9 && hasOwnHarmonics(down.hz, divisor)) return down
         }
         return heard
+    }
+
+    /** Whether [low] only fits because every note also repeats at whole multiples of its period. */
+    private fun isHigherNote(heard: PitchDetector.Candidate, low: PitchDetector.Candidate): Boolean {
+        val ratio = heard.hz / low.hz
+        val multiple = ratio.roundToInt()
+        return multiple >= 2 && abs(ratio / multiple - 1) < 0.02 && !hasOwnHarmonics(low.hz, multiple)
+    }
+
+    private fun hasOwnHarmonics(lowHz: Double, multiple: Int): Boolean {
+        // Once a low note is showing, less proof keeps it, because its harmonics fade at different rates.
+        val showing = history.isNotEmpty() && abs(ln(lowHz) / LN2 - median()) * 1200 <= JUMP_CENTS
+        return detector.ownShare(lowHz, multiple) >= if (showing) OWN_SHARE_KEEP else OWN_SHARE_START
     }
 
     /** Median filtering removes glitches. A big change must hold for two frames to count as a new note. */
@@ -205,13 +230,11 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
     private fun pickString(t: TunerTarget, hz: Double): Int {
         val distances = t.tuning.notes.map { abs(Notes.cents(hz, Notes.hz(it, t.a4))) }
         var best = distances.indices.minBy { distances[it] }
+        val current = currentString
+        if (current != null && distances[current] < distances[best] + STICKY_CENTS) return current
         // Repeated notes (such as two D3 strings) should favour one that still needs doing.
         val ties = distances.indices.filter { abs(distances[it] - distances[best]) < 1e-6 }
         if (ties.size > 1) best = ties.firstOrNull { it !in tuned } ?: ties.first()
-        val current = currentString
-        if (current != null && current in distances.indices &&
-            distances[current] < distances[best] + STICKY_CENTS && t.tuning.notes[current] != t.tuning.notes[best]
-        ) return current
         return best
     }
 
@@ -228,6 +251,9 @@ class TunerEngine(sampleRate: Int, private val hopSize: Int, windowSize: Int = P
         private const val HARMONIC_MATCH_CENTS = 90.0
         private const val JUMP_CENTS = 70.0
         private const val HISTORY = 5
+        private const val PENDING_FRAMES = 3
+        private const val OWN_SHARE_START = 0.005
+        private const val OWN_SHARE_KEEP = 0.001
         private const val SMOOTHING = 0.4
         private const val HOLD_MS = 1500.0
         private const val STICKY_CENTS = 50.0

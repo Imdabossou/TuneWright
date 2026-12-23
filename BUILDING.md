@@ -39,6 +39,7 @@ Built with Kotlin and Jetpack Compose. Pitch detection uses the McLeod Pitch Met
 ## Details worth knowing
 
 - Retuning from E to Drop D shows both the target ("D2, tune down") and what it hears ("Hearing E2, +200 cents").
+- Any note also repeats at two, three or four times its period, so a high E still at D looks like a perfect D3. `PitchDetector.ownShare` tells them apart by looking for harmonics that only the lower string makes.
 - Tapping a string tunes only that one, which is the most reliable choice for very low notes.
 - Phone speakers can't reproduce a bass's lowest notes, so low reference tones rely on their overtones.
 - Microphone audio is only used to measure pitch while the app is open. It's never saved or sent anywhere.

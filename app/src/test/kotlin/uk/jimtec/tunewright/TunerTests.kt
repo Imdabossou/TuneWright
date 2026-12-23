@@ -17,6 +17,7 @@ import uk.jimtec.tunewright.music.Tuning
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
@@ -43,7 +44,17 @@ private fun pluck(
         val g = gains(h)
         if (g == 0.0) continue
         val decay = 0.8 + h * 0.25
-        for (i in 0 until n) out[i] += g * sin(2 * PI * f * i / SR) * exp(-decay * i / SR)
+        // Turned a step at a time, because calling sin and exp for every sample was most of the test run.
+        val turnRe = exp(-decay / SR) * cos(2 * PI * f / SR)
+        val turnIm = exp(-decay / SR) * sin(2 * PI * f / SR)
+        var re = g
+        var im = 0.0
+        for (i in 0 until n) {
+            out[i] += im
+            val next = re * turnRe - im * turnIm
+            im = re * turnIm + im * turnRe
+            re = next
+        }
     }
     val peak = out.maxOf { abs(it) }
     val random = Random(seed)
@@ -174,6 +185,52 @@ class DetectorTest {
         assertTrue(!held.live && held.hasPitch)
         val gone = run(engine, FloatArray(SR * 2))
         assertTrue(!gone.hasPitch)
+    }
+
+    /** Retuning a string from another tuning: an octave or twelfth below it can sit on a different string. */
+    @Test fun aStringFarOffIsNotMistakenForALowerOne() {
+        val names = Presets.all.filter { it.instrument == Instrument.GUITAR_6 && it.name != "Nashville" }
+        val wrong = mutableListOf<String>()
+        val seen = mutableSetOf<Any>()
+        for (from in names) for (to in names) for (i in 0 until 6) {
+            val gap = abs(from.notes[i] - to.notes[i])
+            // Only strings whose own target is clearly the nearest have one right answer.
+            if (gap == 0 || to.notes.withIndex().any { (j, n) -> j != i && abs(from.notes[i] - n) <= gap }) continue
+            if (!seen.add(listOf(from.notes[i], to.id, i))) continue // Many tunings share a string.
+            val r = settled(to, pluck(Notes.hz(from.notes[i]), seconds = 0.6)).lastOrNull()
+            if (r?.stringIndex != i) wrong += "${from.name} -> ${to.name}, string ${6 - i}: ${r?.stringIndex?.let { 6 - it }} at ${r?.cents} in tune ${r?.inTune}"
+        }
+        assertTrue("${wrong.size} wrong:\n" + wrong.joinToString("\n"), wrong.isEmpty())
+    }
+
+    /** The other side of the test above: a real low string that's mostly heard an octave up. */
+    @Test fun aLowStringHeardMostlyThroughItsSecondHarmonicStillReads() {
+        val t = tuning(Instrument.BASS_4, "Standard")
+        val audio = pluck(Notes.hz(28), noise = 0.0008, level = 0.05, gains = { h -> if (h % 2 == 0) 1.0 / h else 0.06 })
+        for (locked in listOf(null, 0)) {
+            val r = settled(t, audio, locked = locked)
+            assertTrue("locked $locked: none", r.size > 5)
+            assertEquals("locked $locked", 0, r.last().stringIndex)
+            assertEquals("locked $locked", 0.0, r.last().cents, 3.0)
+        }
+    }
+
+    @Test fun aLockedStringIsNotInTuneWhenAHigherOneIsPlayed() {
+        val t = tuning(Instrument.GUITAR_6, "Standard")
+        for ((locked, played) in listOf(0 to 4, 0 to 5, 1 to 5)) { // B3 is three times E2, and so on.
+            val r = settled(t, pluck(Notes.hz(t.notes[played])), locked = locked)
+            assertTrue("locked $locked played $played: ${r.last()}", r.none { it.inTune } && r.last().tuned.isEmpty())
+            assertEquals((t.notes[played] - t.notes[locked]) * 100.0, r.last().cents, 3.0)
+        }
+    }
+
+    @Test fun onePluckMarksOnlyOneOfTwoMatchingStrings() {
+        val t = Tuning("custom/x", "Twins", Instrument.GUITAR_6, listOf(38, 45, 50, 50, 59, 64), custom = true)
+        val engine = TunerEngine(SR, HOP)
+        engine.setTarget(TunerTarget(t, null, 440.0))
+        assertEquals(setOf(2), run(engine, pluck(Notes.hz(50), seconds = 3.0)).tuned)
+        run(engine, FloatArray(SR * 2))
+        assertEquals(setOf(2, 3), run(engine, pluck(Notes.hz(50), seconds = 3.0)).tuned)
     }
 
     @Test fun referenceToneIsExactlyInTune() {

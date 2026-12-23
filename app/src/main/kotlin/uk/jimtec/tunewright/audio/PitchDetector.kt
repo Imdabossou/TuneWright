@@ -3,6 +3,7 @@ package uk.jimtec.tunewright.audio
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -127,6 +128,35 @@ class PitchDetector(
     }
 
     /**
+     * How much of the sound belongs to a note at [lowHz] and couldn't come from one [multiple] times
+     * higher, from 0 to 1. Anything that repeats every period also repeats every two or three, so
+     * repetition alone can't tell a high string from a low one. The low one's other harmonics can.
+     */
+    fun ownShare(lowHz: Double, multiple: Int): Double {
+        val spacing = lowHz * fftSize / sampleRate
+        var own = 0.0
+        var shared = 0.0
+        for (harmonic in 1..(multiple * 4).coerceAtMost(MAX_HARMONIC)) {
+            val centre = harmonic * spacing
+            val spread = (centre * 0.01).coerceIn(1.0, maxOf(1.0, spacing / 4)) // Real overtones run a little sharp.
+            val from = (centre - spread).roundToInt().coerceAtLeast(2)
+            val to = (centre + spread).roundToInt()
+            if (to + 2 > fftSize / 2) break
+            val power = (from..to).maxOf(::smoothPower)
+            if (harmonic % multiple == 0) shared += power else own += power
+        }
+        return if (own + shared > 0) own / (own + shared) else 0.0
+    }
+
+    /** Power at one bin with a Hann window applied, which stops loud harmonics leaking into the gaps between them. */
+    private fun smoothPower(bin: Int): Double {
+        // The spectrum is padded to twice the window, so the window's neighbouring bins are two apart.
+        val r = 0.5 * spectrumRe[bin] - 0.25 * (spectrumRe[bin - 2] + spectrumRe[bin + 2])
+        val i = 0.5 * spectrumIm[bin] - 0.25 * (spectrumIm[bin - 2] + spectrumIm[bin + 2])
+        return r * r + i * i
+    }
+
+    /**
      * Re-measures a pitch using only its lowest few harmonics. A real string's overtones run
      * progressively sharp, and on low notes heard through a phone they would pull the whole
      * reading sharp by several cents. Dropping the higher ones also removes a lot of noise.
@@ -226,6 +256,7 @@ class PitchDetector(
         const val MAX_HZ = 1400.0
         private const val PEAK_RATIO = 0.9
         private const val MAX_PEAKS = 96
+        private const val MAX_HARMONIC = 32
         private const val REFINE_HARMONICS = 5.0
 
         /** About 170 ms: at least four periods of the lowest note, without feeling sluggish. */
