@@ -1,6 +1,7 @@
 package uk.jimtec.tunewright.audio
 
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.sin
@@ -21,8 +22,20 @@ object StringSynth {
             if (f > nyquistLimit) break
             val gain = if (harmonic == 1) fundamentalGain else 1.0 / (1 + (harmonic - 2) * 0.55)
             val decay = 1.3 + harmonic * 0.45
+            // Each sample is the last one turned and shrunk a little, which is far quicker than sin and
+            // exp every time, so the tone starts as soon as you tap.
             val step = 2 * PI * f / sampleRate
-            for (i in out.indices) out[i] += gain * sin(step * i) * exp(-decay * i / sampleRate)
+            val shrink = exp(-decay / sampleRate)
+            val turnRe = shrink * cos(step)
+            val turnIm = shrink * sin(step)
+            var re = gain
+            var im = 0.0
+            for (i in out.indices) {
+                out[i] += im
+                val next = re * turnRe - im * turnIm
+                im = re * turnIm + im * turnRe
+                re = next
+            }
         }
         val attack = (sampleRate * 0.004).toInt()
         val release = (sampleRate * 0.05).toInt()

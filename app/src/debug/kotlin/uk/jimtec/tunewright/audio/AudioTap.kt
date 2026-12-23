@@ -17,7 +17,7 @@ internal class AudioTap(context: Context) {
 
     fun apply(buffer: ShortArray, count: Int) {
         if (file == null) {
-            if (!path.exists()) return
+            if (path.length() == 0L) return // Missing, or adb has created it but not filled it yet.
             file = RandomAccessFile(path, "r")
         }
         val bytes = ByteArray(count * 2)

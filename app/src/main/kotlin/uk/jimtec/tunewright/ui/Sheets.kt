@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -46,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +56,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -103,7 +109,10 @@ fun TuningSheet(vm: MainViewModel, settings: TunerSettings, onDismiss: () -> Uni
                     )
                 }
             }
-            val listState = rememberLazyListState()
+            // Opens at the tuning in use. Each instrument's list keeps its own place.
+            val listState = key(instrument) {
+                rememberLazyListState((tunings.indexOfFirst { it.id == settings.tuning.id } - 2).coerceAtLeast(0))
+            }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
                 items(tunings, key = { it.id }) { tuning ->
                     TuningRow(
@@ -155,8 +164,8 @@ private fun TuningRow(tuning: Tuning, selected: Boolean, onSelect: () -> Unit, o
     Row(
         Modifier.fillMaxWidth()
             .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .padding(start = 20.dp, end = 8.dp)
-            .height(64.dp),
+            .heightIn(min = 64.dp)
+            .padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -179,6 +188,12 @@ private fun TuningRow(tuning: Tuning, selected: Boolean, onSelect: () -> Unit, o
             Spacer(Modifier.width(48.dp))
         }
     }
+}
+
+/** One line of at most 32 characters, without cutting an emoji in half. */
+private fun tidyName(text: String): String {
+    val line = text.replace(Regex("[\\r\\n]+"), " ").take(32)
+    return if (line.isNotEmpty() && line.last().isHighSurrogate()) line.dropLast(1) else line
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -204,7 +219,7 @@ private fun CustomTuningSheet(
             )
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it.replace("\n", " ").take(32) },
+                onValueChange = { name = tidyName(it) },
                 label = { Text("Name") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -217,7 +232,8 @@ private fun CustomTuningSheet(
                         FilledTonalIconButton(
                             onClick = { notes[index] = midi - 1 },
                             enabled = midi > Notes.MIN_MIDI,
-                        ) { Text("−", style = MaterialTheme.typography.titleLarge) }
+                            modifier = Modifier.semantics { contentDescription = "Lower string ${notes.size - index}" },
+                        ) { Text("−", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
                         Column(Modifier.width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(Notes.name(midi), style = MaterialTheme.typography.titleLarge)
                         }
@@ -277,12 +293,26 @@ fun SettingsSheet(
                 Text("A = ${settings.a4} Hz", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = { onA4(DEFAULT_A4) }, enabled = settings.a4 != DEFAULT_A4) { Text("Reset to 440") }
             }
-            Slider(
-                value = settings.a4.toFloat(),
-                onValueChange = { onA4(it.roundToInt()) },
-                valueRange = MIN_A4.toFloat()..MAX_A4.toFloat(),
-                steps = MAX_A4 - MIN_A4 - 1,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalIconButton(
+                    onClick = { onA4(settings.a4 - 1) },
+                    enabled = settings.a4 > MIN_A4,
+                    modifier = Modifier.semantics { contentDescription = "Lower reference pitch" },
+                ) { Text("−", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
+                Slider(
+                    value = settings.a4.toFloat(),
+                    onValueChange = { if (it.roundToInt() != settings.a4) onA4(it.roundToInt()) },
+                    valueRange = MIN_A4.toFloat()..MAX_A4.toFloat(),
+                    modifier = Modifier.weight(1f).semantics {
+                        contentDescription = "Reference pitch"
+                        stateDescription = "${settings.a4} hertz"
+                    },
+                )
+                FilledTonalIconButton(
+                    onClick = { onA4(settings.a4 + 1) },
+                    enabled = settings.a4 < MAX_A4,
+                ) { Icon(Icons.Filled.Add, contentDescription = "Raise reference pitch") }
+            }
             Text("Appearance", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 ThemeChoice.entries.forEachIndexed { index, choice ->

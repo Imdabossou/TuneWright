@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uk.jimtec.tunewright.audio.MicListener
+import uk.jimtec.tunewright.audio.MicStatus
 import uk.jimtec.tunewright.audio.TonePlayer
 import uk.jimtec.tunewright.audio.TunerReading
 import uk.jimtec.tunewright.audio.TunerTarget
@@ -57,26 +58,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _reading = MutableStateFlow(TunerReading())
     val reading: StateFlow<TunerReading> = _reading.asStateFlow()
 
-    private val _micFailed = MutableStateFlow(false)
-    val micFailed: StateFlow<Boolean> = _micFailed.asStateFlow()
+    private val _micStatus = MutableStateFlow(MicStatus.OK)
+    val micStatus: StateFlow<MicStatus> = _micStatus.asStateFlow()
 
     private val _toneString = MutableStateFlow<Int?>(null)
     val toneString: StateFlow<Int?> = _toneString.asStateFlow()
 
+    private val readingLock = Any()
     @Volatile private var target = _settings.value.toTarget()
     @Volatile private var muteUntil = 0L
     private var toneEnd: Job? = null
+    private var toneId = 0
     private val tones = TonePlayer()
     private val mic = MicListener(
         context = app,
         currentTarget = { target },
         isMuted = { SystemClock.elapsedRealtime() < muteUntil },
-        onReading = { _reading.value = it },
-        onError = { _micFailed.value = true },
+        onReading = { used, reading ->
+            // A reading made just before the tuning changed would tick the wrong strings.
+            synchronized(readingLock) { if (used == target) _reading.value = reading }
+        },
+        onStatus = { _micStatus.value = it },
     )
 
     fun startListening() {
-        _micFailed.value = false
+        _micStatus.value = MicStatus.OK
         mic.start()
     }
 
@@ -158,16 +164,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _toneString.value = index
         // Mute at once: otherwise the tail of a previous tone could register while this one renders.
         muteUntil = Long.MAX_VALUE
+        val id = ++toneId
         tones.play(hz, TONE_SECONDS) { millis ->
-            muteUntil = SystemClock.elapsedRealtime() + millis + TONE_TAIL_MS
-        }
-        toneEnd = viewModelScope.launch {
-            delay((TONE_SECONDS * 1000).toLong() + 100)
-            _toneString.value = null
+            viewModelScope.launch {
+                if (id != toneId) return@launch // Stopped or replaced while it was being prepared.
+                muteUntil = SystemClock.elapsedRealtime() + millis + TONE_TAIL_MS
+                toneEnd = launch {
+                    delay(millis)
+                    _toneString.value = null
+                }
+            }
         }
     }
 
     private fun cancelTone() {
+        toneId++
         toneEnd?.cancel()
         _toneString.value = null
         tones.stop()
@@ -177,7 +188,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private inline fun update(change: (TunerSettings) -> TunerSettings) {
         _settings.update(change)
         val s = _settings.value
-        target = s.toTarget()
+        val new = s.toTarget()
+        synchronized(readingLock) {
+            val old = target
+            target = new
+            if (old.tuning != new.tuning) _reading.value = TunerReading()
+        }
         prefs.edit {
             putString(KEY_TUNING, s.tuning.id)
             putInt(KEY_A4, s.a4)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
@@ -76,6 +79,7 @@ import uk.jimtec.tunewright.MainViewModel
 import uk.jimtec.tunewright.R
 import uk.jimtec.tunewright.ThemeChoice
 import uk.jimtec.tunewright.TunerSettings
+import uk.jimtec.tunewright.audio.MicStatus
 import uk.jimtec.tunewright.audio.TunerReading
 import uk.jimtec.tunewright.music.Notes
 import uk.jimtec.tunewright.music.Tuning
@@ -90,7 +94,7 @@ fun TunerScreen(vm: MainViewModel, onThemeChange: (ThemeChoice) -> Unit) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val reading by vm.reading.collectAsStateWithLifecycle()
     val toneString by vm.toneString.collectAsStateWithLifecycle()
-    val micFailed by vm.micFailed.collectAsStateWithLifecycle()
+    val micStatus by vm.micStatus.collectAsStateWithLifecycle()
     val theme by vm.theme.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val view = LocalView.current
@@ -127,14 +131,14 @@ fun TunerScreen(vm: MainViewModel, onThemeChange: (ThemeChoice) -> Unit) {
         onDispose { view.keepScreenOn = false }
     }
     // A small buzz when a string lands, so you don't have to watch the screen.
-    var confirmedCount by remember { mutableStateOf(0) }
+    var confirmed by remember { mutableStateOf(reading.tuned) }
     LaunchedEffect(reading.tuned) {
-        if (reading.tuned.size > confirmedCount) {
+        if ((reading.tuned - confirmed).isNotEmpty()) {
             view.performHapticFeedback(
                 if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY,
             )
         }
-        confirmedCount = reading.tuned.size
+        confirmed = reading.tuned
     }
 
     val micAccess = when {
@@ -157,7 +161,7 @@ fun TunerScreen(vm: MainViewModel, onThemeChange: (ThemeChoice) -> Unit) {
         BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             val wide = maxWidth > maxHeight && maxHeight < 560.dp
             val readout: @Composable (Modifier) -> Unit = { m ->
-                Readout(settings, reading, toneString, granted, micFailed, m)
+                Readout(settings, reading, toneString, granted, micStatus, m)
             }
             val controls: @Composable (Modifier) -> Unit = { m ->
                 Controls(
@@ -165,7 +169,7 @@ fun TunerScreen(vm: MainViewModel, onThemeChange: (ThemeChoice) -> Unit) {
                     reading = reading,
                     toneString = toneString,
                     micAccess = micAccess,
-                    micFailed = micFailed,
+                    micFailed = micStatus == MicStatus.FAILED,
                     onAllowMic = onAllowMic,
                     onRetryMic = vm::retryMic,
                     onAuto = vm::setAuto,
@@ -220,7 +224,7 @@ private fun Readout(
     reading: TunerReading,
     toneString: Int?,
     granted: Boolean,
-    micFailed: Boolean,
+    micStatus: MicStatus,
     modifier: Modifier,
 ) {
     val tuning = settings.tuning
@@ -238,18 +242,18 @@ private fun Readout(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                modifier = Modifier.height(24.dp),
+                modifier = Modifier.height(textDp(24)),
             )
             NoteText(
                 text = index?.let { tuning.label(tuning.notes[it]) } ?: "–",
-                sizeSp = if (short) 64 else 96,
+                sizeDp = if (short) 64 else 96,
                 color = when {
                     inTune -> green
                     index == null -> MaterialTheme.colorScheme.outline
                     else -> MaterialTheme.colorScheme.onSurface
                 },
             )
-            Direction(reading, hasPitch, toneString != null, granted, micFailed, settings)
+            Direction(reading, hasPitch, toneString != null, granted, micStatus, settings)
             Box(Modifier.weight(1f, fill = false).widthIn(max = 420.dp).fillMaxWidth().heightIn(min = 90.dp, max = 230.dp).padding(top = 4.dp)) {
                 TuningGauge(
                     cents = reading.cents.toFloat(),
@@ -266,30 +270,36 @@ private fun Readout(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 8.dp).height(22.dp),
+                modifier = Modifier.padding(top = 8.dp).height(textDp(22)),
             )
         }
     }
 }
 
+/** A fixed height for one line of text that still makes room for larger system text. */
 @Composable
-private fun NoteText(text: String, sizeSp: Int, color: androidx.compose.ui.graphics.Color) {
+private fun textDp(size: Int): Dp = with(LocalDensity.current) { size.sp.toDp() }.coerceAtLeast(size.dp)
+
+@Composable
+private fun NoteText(text: String, sizeDp: Int, color: androidx.compose.ui.graphics.Color) {
+    // Already as large as the screen allows, so it doesn't also grow with the system's text size.
+    val size = with(LocalDensity.current) { sizeDp.dp.toSp() }
     // The octave number is smaller, so the note itself is what you read at a glance.
     val octaveStart = text.indexOfFirst { it.isDigit() || it == '-' }.let { if (it < 0) text.length else it }
     val styled = buildAnnotatedString {
         append(text.substring(0, octaveStart))
-        withStyle(SpanStyle(fontSize = (sizeSp * 0.42f).sp, fontWeight = FontWeight.Normal)) {
+        withStyle(SpanStyle(fontSize = size * 0.42f, fontWeight = FontWeight.Normal)) {
             append(text.substring(octaveStart))
         }
     }
     Text(
         text = styled,
-        fontSize = sizeSp.sp,
-        lineHeight = (sizeSp * 1.1f).sp,
+        fontSize = size,
+        lineHeight = size * 1.1f,
         fontWeight = FontWeight.Medium,
         color = color,
         maxLines = 1,
-        modifier = Modifier.height((sizeSp * 1.15f).dp),
+        modifier = Modifier.height((sizeDp * 1.15f).dp),
     )
 }
 
@@ -299,7 +309,7 @@ private fun Direction(
     hasPitch: Boolean,
     playingTone: Boolean,
     granted: Boolean,
-    micFailed: Boolean,
+    micStatus: MicStatus,
     settings: TunerSettings,
 ) {
     val green = inTuneColor()
@@ -308,11 +318,15 @@ private fun Direction(
     var color = MaterialTheme.colorScheme.onSurfaceVariant
     when {
         playingTone -> text = "Playing reference tone"
-        micFailed -> {
+        granted && micStatus == MicStatus.FAILED -> {
             text = "Can't open the microphone"
             color = MaterialTheme.colorScheme.error
         }
         !granted -> text = "The tuner needs the microphone"
+        micStatus == MicStatus.SILENCED -> {
+            text = "Microphone is off or in use"
+            color = MaterialTheme.colorScheme.error
+        }
         hasPitch && reading.inTune -> {
             text = "In tune"
             color = green
@@ -328,7 +342,7 @@ private fun Direction(
         else -> text = "Play a string"
     }
     Row(
-        Modifier.height(36.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        Modifier.height(textDp(36)).semantics { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (arrowUp != null) {
@@ -409,8 +423,15 @@ private fun Controls(
                 },
             )
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onShowSettings) {
-                Text("A = ${settings.a4} Hz")
+            // With large system text there's only room for the number.
+            val large = LocalDensity.current.fontScale > 1.3f
+            TextButton(onClick = onShowSettings, contentPadding = PaddingValues(horizontal = if (large) 4.dp else 12.dp)) {
+                Text(
+                    if (large) "${settings.a4} Hz" else "A = ${settings.a4} Hz",
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.semantics { contentDescription = "Reference pitch, A = ${settings.a4} hertz" },
+                )
             }
         }
         StringRow(settings, reading, toneString, onString)
@@ -497,9 +518,9 @@ private fun TuningButton(tuning: Tuning, onClick: () -> Unit) {
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().height(68.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
     ) {
-        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
                     "${tuning.instrument.label} · ${tuning.name}",

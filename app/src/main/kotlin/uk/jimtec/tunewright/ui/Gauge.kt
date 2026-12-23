@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import uk.jimtec.tunewright.audio.TunerEngine
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -45,7 +46,7 @@ fun TuningGauge(cents: Float, active: Boolean, inTune: Boolean, modifier: Modifi
         val pivot = Offset(halfWidth, size.height - size.height * 0.04f)
 
         // The zone that counts as in tune.
-        val zone = 3f / RANGE_CENTS * SWEEP_DEGREES
+        val zone = TunerEngine.IN_TUNE_ENTER.toFloat() / RANGE_CENTS * SWEEP_DEGREES
         drawArc(
             color = green,
             startAngle = -90f - zone,
