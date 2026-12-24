@@ -135,18 +135,23 @@ object Presets {
     fun forInstrument(instrument: Instrument): List<Tuning> = all.filter { it.instrument == instrument }
 }
 
-/** Custom tunings are saved one per line. The name comes last, so it can contain anything but a newline. */
+/**
+ * Custom tunings are saved one per line. The name comes last, so it can contain anything but a newline.
+ * A "b" before the notes means they're written with flats.
+ */
 object CustomTuningCodec {
     fun encode(tunings: List<Tuning>): String = tunings.joinToString("\n") { t ->
-        listOf(t.id, t.instrument.name, t.notes.joinToString(","), t.name.replace('\n', ' ')).joinToString("|")
+        listOf(t.id, t.instrument.name, (if (t.flats) FLATS else "") + t.notes.joinToString(","), t.name.replace('\n', ' ')).joinToString("|")
     }
 
     fun decode(text: String): List<Tuning> = text.lineSequence().mapNotNull { line ->
         val parts = line.split("|", limit = 4)
         if (parts.size != 4) return@mapNotNull null
         val instrument = Instrument.entries.firstOrNull { it.name == parts[1] } ?: return@mapNotNull null
-        val notes = parts[2].split(",").map { it.toIntOrNull() ?: return@mapNotNull null }
+        val notes = parts[2].removePrefix(FLATS).split(",").map { it.toIntOrNull() ?: return@mapNotNull null }
         if (notes.size != instrument.strings) return@mapNotNull null
-        Tuning(parts[0], parts[3], instrument, notes, flats = false, custom = true)
+        Tuning(parts[0], parts[3], instrument, notes, flats = parts[2].startsWith(FLATS), custom = true)
     }.toList()
+
+    private const val FLATS = "b"
 }

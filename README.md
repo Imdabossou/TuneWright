@@ -14,7 +14,7 @@ Pick Drop D, DADGAD or your own tuning, play a string, and TuneWright tells you 
 ## Features
 
 - **49 built-in tunings** for 6, 7 and 8-string guitar and 4, 5 and 6-string bass
-- **Your own tunings**: set any note on each string and save it
+- **Your own tunings**: set any note on each string, in sharps or flats, and save it
 - **Clear directions**, even when a string is way off: "D2, tune down"
 - **Auto or one string at a time**, plus reference tones to tune by ear
 - **Keeps track**: a check mark and a small buzz once each string holds in tune

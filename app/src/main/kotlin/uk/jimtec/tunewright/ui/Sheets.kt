@@ -48,10 +48,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,7 @@ import uk.jimtec.tunewright.MIN_A4
 import uk.jimtec.tunewright.MainViewModel
 import uk.jimtec.tunewright.ThemeChoice
 import uk.jimtec.tunewright.TunerSettings
+import uk.jimtec.tunewright.music.CustomTuningCodec
 import uk.jimtec.tunewright.music.Instrument
 import uk.jimtec.tunewright.music.Notes
 import uk.jimtec.tunewright.music.Presets
@@ -81,8 +83,8 @@ import kotlin.math.roundToInt
 fun TuningSheet(vm: MainViewModel, settings: TunerSettings, onDismiss: () -> Unit) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var instrument by remember { mutableStateOf(settings.tuning.instrument) }
-    var editing by remember { mutableStateOf<Tuning?>(null) }
+    var instrument by rememberSaveable { mutableStateOf(settings.tuning.instrument) }
+    var editing by rememberSaveable(stateSaver = TuningSaver) { mutableStateOf<Tuning?>(null) }
     val close = {
         scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
         Unit
@@ -129,7 +131,7 @@ fun TuningSheet(vm: MainViewModel, settings: TunerSettings, onDismiss: () -> Uni
             OutlinedButton(
                 onClick = {
                     val base = if (settings.tuning.instrument == instrument) settings.tuning else Presets.forInstrument(instrument).first()
-                    editing = Tuning(vm.newCustomId(), "", instrument, base.notes, custom = true)
+                    editing = Tuning(vm.newCustomId(), "", instrument, base.notes, base.flats, custom = true)
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp).height(52.dp),
             ) {
@@ -190,6 +192,13 @@ private fun TuningRow(tuning: Tuning, selected: Boolean, onSelect: () -> Unit, o
     }
 }
 
+private val TuningSaver = Saver<Tuning?, String>(
+    save = { tuning -> tuning?.let { CustomTuningCodec.encode(listOf(it)) } },
+    restore = { CustomTuningCodec.decode(it).firstOrNull() },
+)
+
+private fun List<Int>.withNote(index: Int, midi: Int): List<Int> = mapIndexed { i, old -> if (i == index) midi else old }
+
 /** One line of at most 32 characters, without cutting an emoji in half. */
 private fun tidyName(text: String): String {
     val line = text.replace(Regex("[\\r\\n]+"), " ").take(32)
@@ -205,18 +214,34 @@ private fun CustomTuningSheet(
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var name by remember(start.id) { mutableStateOf(start.name) }
-    val notes = remember(start.id) { mutableStateListOf(*start.notes.toTypedArray()) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    // Saveable, so unsaved edits survive the screen being recreated, such as when dark mode switches on.
+    var name by rememberSaveable(start.id) { mutableStateOf(start.name) }
+    var notes by rememberSaveable(start.id) { mutableStateOf(start.notes) }
+    var flats by rememberSaveable(start.id) { mutableStateOf(start.flats) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.82f).navigationBarsPadding().imePadding().padding(horizontal = 20.dp)) {
-            Text(
-                if (isNew) "New ${start.instrument.label.lowercase()} tuning" else "Edit tuning",
-                style = MaterialTheme.typography.titleLarge,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (isNew) "New ${start.instrument.label.lowercase()} tuning" else "Edit tuning",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                SingleChoiceSegmentedButtonRow {
+                    listOf(false to "♯", true to "♭").forEachIndexed { index, (choice, sign) ->
+                        SegmentedButton(
+                            selected = flats == choice,
+                            onClick = { flats = choice },
+                            shape = SegmentedButtonDefaults.itemShape(index, 2),
+                            icon = {},
+                            modifier = Modifier.semantics { contentDescription = if (choice) "Write notes with flats" else "Write notes with sharps" },
+                        ) { Text(sign, modifier = Modifier.clearAndSetSemantics {}) }
+                    }
+                }
+            }
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = tidyName(it) },
@@ -230,15 +255,15 @@ private fun CustomTuningSheet(
                     Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("String ${notes.size - index}", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                         FilledTonalIconButton(
-                            onClick = { notes[index] = midi - 1 },
+                            onClick = { notes = notes.withNote(index, midi - 1) },
                             enabled = midi > Notes.MIN_MIDI,
                             modifier = Modifier.semantics { contentDescription = "Lower string ${notes.size - index}" },
                         ) { Text("−", style = MaterialTheme.typography.titleLarge, modifier = Modifier.clearAndSetSemantics {}) }
                         Column(Modifier.width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(Notes.name(midi), style = MaterialTheme.typography.titleLarge)
+                            Text(Notes.name(midi, flats), style = MaterialTheme.typography.titleLarge)
                         }
                         FilledTonalIconButton(
-                            onClick = { notes[index] = midi + 1 },
+                            onClick = { notes = notes.withNote(index, midi + 1) },
                             enabled = midi < Notes.MAX_MIDI,
                         ) { Icon(Icons.Filled.Add, contentDescription = "Raise string ${notes.size - index}") }
                     }
@@ -252,7 +277,7 @@ private fun CustomTuningSheet(
                 }
                 Button(
                     onClick = {
-                        onSave(start.copy(name = name.trim().ifEmpty { "Custom" }, notes = notes.toList(), flats = false, custom = true))
+                        onSave(start.copy(name = name.trim().ifEmpty { "Custom" }, notes = notes, flats = flats, custom = true))
                     },
                     modifier = Modifier.weight(1f).height(52.dp),
                 ) { Text("Save") }

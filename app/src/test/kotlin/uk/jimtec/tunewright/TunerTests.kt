@@ -283,9 +283,14 @@ class TuningsTest {
         val saved = listOf(
             Tuning("custom/1", "Mine | odd name", Instrument.GUITAR_6, listOf(38, 45, 50, 55, 59, 62), custom = true),
             Tuning("custom/2", "Low", Instrument.BASS_4, listOf(26, 31, 36, 41), custom = true),
+            Tuning("custom/3", "Flat", Instrument.BASS_4, listOf(27, 32, 37, 42), flats = true, custom = true),
         )
         val text = uk.jimtec.tunewright.music.CustomTuningCodec.encode(saved)
         assertEquals(saved, uk.jimtec.tunewright.music.CustomTuningCodec.decode(text))
+        // Saved by v0.1.0, which had no flats.
+        val old = uk.jimtec.tunewright.music.CustomTuningCodec.decode("custom/1|BASS_4|26,31,36,41|Low").single()
+        assertEquals(listOf(26, 31, 36, 41), old.notes)
+        assertTrue(!old.flats)
         assertEquals(emptyList<Tuning>(), uk.jimtec.tunewright.music.CustomTuningCodec.decode("rubbish\nx|y|z|w"))
     }
 }
